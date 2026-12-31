@@ -68,6 +68,11 @@ class TestShims(unittest.TestCase):
         try:
             xdg_dest = os.path.join(tmp, "xdg-open")
             shutil.copyfile(self.system_xdg, xdg_dest)
+            with open(xdg_dest, "rb+") as shim:
+                content = shim.read().replace(b"#!/system/bin/sh", b"#!/bin/sh", 1)
+                shim.seek(0)
+                shim.write(content)
+                shim.truncate()
             os.chmod(xdg_dest, 0o755)
 
             chrome_dest = os.path.join(tmp, "chrome")
