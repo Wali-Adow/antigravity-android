@@ -1,0 +1,137 @@
+name: Repository health
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+  schedule:
+    - cron: "17 */4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: health-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Java
+        id: java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+      - name: Install Android build tools
+        id: tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends aapt
+      - name: Check shell syntax
+        id: shell
+        continue-on-error: true
+        run: |
+          while IFS= read -r -d '' file; do
+            bash -n "$file"
+          done < <(find . -type f -name '*.sh' -not -path './.git/*' -print0)
+      - name: Check Python syntax
+        id: py
+        continue-on-error: true
+        run: python -m compileall -q modules
+      - name: Test core module
+        id: core
+        continue-on-error: true
+        run: bash modules/core/tests/run_all.sh
+      - name: Test patches module
+        id: patches
+        continue-on-error: true
+        run: bash modules/patches/tests/run_all.sh
+      - name: Test I/O module
+        id: io
+        continue-on-error: true
+        run: bash modules/io/tests/run_all.sh
+      - name: Test environment module
+        id: env
+        continue-on-error: true
+        run: bash modules/env/tests/run_all.sh
+      - name: Test builder module
+        id: builder
+        continue-on-error: true
+        run: bash modules/builder/tests/run_all.sh
+      - name: Test web asset build
+        id: web
+        continue-on-error: true
+        run: bash web/tests/selftest.sh
+      - name: Write maintenance report
+        if: always()
+        env:
+          JAVA_STATUS: ${{ steps.java.outcome }}
+          PYTHON_STATUS: ${{ steps.python.outcome }}
+          TOOLS_STATUS: ${{ steps.tools.outcome }}
+          SHELL_STATUS: ${{ steps.shell.outcome }}
+          PY_STATUS: ${{ steps.py.outcome }}
+          CORE_STATUS: ${{ steps.core.outcome }}
+          PATCHES_STATUS: ${{ steps.patches.outcome }}
+          IO_STATUS: ${{ steps.io.outcome }}
+          ENV_STATUS: ${{ steps.env.outcome }}
+          BUILDER_STATUS: ${{ steps.builder.outcome }}
+          WEB_STATUS: ${{ steps.web.outcome }}
+        run: |
+          overall=passed
+          for result in "$JAVA_STATUS" "$PYTHON_STATUS" "$TOOLS_STATUS" "$SHELL_STATUS" "$PY_STATUS" "$CORE_STATUS" "$PATCHES_STATUS" "$IO_STATUS" "$ENV_STATUS" "$BUILDER_STATUS" "$WEB_STATUS"; do
+            if [ "$result" != success ]; then
+              overall=failed
+            fi
+          done
+          {
+            echo '## Repository health report'
+            echo
+            echo "Overall: ${overall}"
+            echo "- Java setup: ${JAVA_STATUS:-not-run}"
+            echo "- Python setup: ${PYTHON_STATUS:-not-run}"
+            echo "- Android build tools: ${TOOLS_STATUS:-not-run}"
+            echo "- Shell syntax: ${SHELL_STATUS:-not-run}"
+            echo "- Python syntax: ${PY_STATUS:-not-run}"
+            echo "- Core tests: ${CORE_STATUS:-not-run}"
+            echo "- Patch tests: ${PATCHES_STATUS:-not-run}"
+            echo "- I/O tests: ${IO_STATUS:-not-run}"
+            echo "- Environment tests: ${ENV_STATUS:-not-run}"
+            echo "- Builder tests: ${BUILDER_STATUS:-not-run}"
+            echo "- Web build self-test: ${WEB_STATUS:-not-run}"
+            echo '- ARM64 runtime E2E is not run on the x86_64 hosted runner; the runtime binary is architecture-specific.'
+            echo '- This workflow makes no repository writes and uses no AI inference or secrets.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail if any check failed
+        if: always()
+        env:
+          JAVA_STATUS: ${{ steps.java.outcome }}
+          PYTHON_STATUS: ${{ steps.python.outcome }}
+          TOOLS_STATUS: ${{ steps.tools.outcome }}
+          SHELL_STATUS: ${{ steps.shell.outcome }}
+          PY_STATUS: ${{ steps.py.outcome }}
+          CORE_STATUS: ${{ steps.core.outcome }}
+          PATCHES_STATUS: ${{ steps.patches.outcome }}
+          IO_STATUS: ${{ steps.io.outcome }}
+          ENV_STATUS: ${{ steps.env.outcome }}
+          BUILDER_STATUS: ${{ steps.builder.outcome }}
+          WEB_STATUS: ${{ steps.web.outcome }}
+        run: |
+          for result in "$JAVA_STATUS" "$PYTHON_STATUS" "$TOOLS_STATUS" "$SHELL_STATUS" "$PY_STATUS" "$CORE_STATUS" "$PATCHES_STATUS" "$IO_STATUS" "$ENV_STATUS" "$BUILDER_STATUS" "$WEB_STATUS"; do
+            if [ "$result" != success ]; then
+              exit 1
+            fi
+          done
